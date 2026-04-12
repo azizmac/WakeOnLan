@@ -18,6 +18,7 @@ enum StatusChecker {
         return await withCheckedContinuation { continuation in
             var hasCompleted = false
             let lock = NSLock()
+            let startTime = Date()
 
             func complete(_ status: DeviceStatus) {
                 lock.lock()
@@ -34,17 +35,20 @@ enum StatusChecker {
             )
 
             connection.stateUpdateHandler = { state in
+                let elapsed = Date().timeIntervalSince(startTime)
+                print("[StatusChecker] \(host) state: \(state), elapsed: \(String(format: "%.2f", elapsed))s")
                 switch state {
                 case .ready:
                     connection.cancel()
                     complete(.online)
-                case .failed(let error):
+                case .failed, .waiting:
                     connection.cancel()
-                    if case .posix(let code) = error, code == .ECONNREFUSED {
-                        complete(.online)
-                    } else {
-                        complete(.offline)
-                    }
+                    // Quick response (RST, refused) = host is reachable
+                    // Timeout = host is truly offline
+                    complete(elapsed < 2.5 ? .online : .offline)
+                case .cancelled:
+                    // If cancelled quickly by the system (not our timeout), host responded
+                    complete(elapsed < 2.5 ? .online : .offline)
                 default:
                     break
                 }
